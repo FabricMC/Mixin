@@ -112,7 +112,7 @@ public class MixinVerifier extends SimpleVerifier {
         return newValue(supertype);
     }
 
-    private static Type getCommonSupertype(Type type1, Type type2) {
+    public static Type getCommonSupertype(Type type1, Type type2) {
         if (type1.equals(type2) || type2.equals(NULL_TYPE)) {
             return type1;
         }
