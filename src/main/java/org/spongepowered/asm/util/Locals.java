@@ -51,6 +51,7 @@ import org.spongepowered.asm.mixin.transformer.ClassInfo.FrameData;
 import org.spongepowered.asm.mixin.transformer.ClassInfo.Method;
 import org.spongepowered.asm.util.asm.ASM;
 import org.spongepowered.asm.util.asm.MixinVerifier;
+import org.spongepowered.asm.util.locals.UseSiteTypeInferenceInterpreter;
 import org.spongepowered.asm.util.throwables.LVTGeneratorError;
 
 /**
@@ -943,6 +944,7 @@ public final class Locals {
      * @return generated local variable table
      */
     public static List<LocalVariableNode> generateLocalVariableTable(ClassNode classNode, MethodNode method) {
+//        UseSiteTypeInferenceInterpreter.test(classNode, method);
         List<Type> interfaces = null;
         if (classNode.interfaces != null) {
             interfaces = new ArrayList<Type>();

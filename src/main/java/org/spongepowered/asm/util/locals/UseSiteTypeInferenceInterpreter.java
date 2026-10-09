@@ -25,28 +25,34 @@
 
 package org.spongepowered.asm.util.locals;
 
-import java.util.ArrayList;
-import java.util.Arrays;
-import java.util.List;
+import java.util.*;
+import java.util.function.IntFunction;
 
 import org.objectweb.asm.Type;
 import org.objectweb.asm.tree.*;
+import org.objectweb.asm.tree.analysis.Analyzer;
 import org.objectweb.asm.tree.analysis.AnalyzerException;
 import org.objectweb.asm.tree.analysis.BasicValue;
 import org.objectweb.asm.tree.analysis.Interpreter;
 import org.spongepowered.asm.util.Constants;
 import org.spongepowered.asm.util.asm.ASM;
-import org.spongepowered.asm.util.asm.MixinVerifier;
 
 import static org.objectweb.asm.Opcodes.*;
 
-class UseSiteTypeInferenceInterpreter extends Interpreter<BaseValue> {
+public class UseSiteTypeInferenceInterpreter extends Interpreter<BaseValue> {
     private final ClassNode currentClass;
     private final SimpleInterpreter delegate;
+    private final List<AbstractInsnNode> unknownLoads = new ArrayList<>();
+    private final Map<AbstractInsnNode, Integer> unknownLoadIndex = new IdentityHashMap<>();
+    private final Map<AbstractInsnNode, Type> knownLoadTypes = new IdentityHashMap<>();
+    private final Map<AbstractInsnNode, TypeConstraints> constraintsByLoad = new IdentityHashMap<>();
+    private final IntFunction<TypeConstraints> loadLookup =
+            index -> this.constraintsByLoad.get(this.unknownLoads.get(index));
 
-    private UseSiteTypeInferenceInterpreter(ClassNode currentClass) {
+    private UseSiteTypeInferenceInterpreter(ClassNode currentClass, MethodNode currentMethod) {
         super(ASM.API_VERSION);
         this.currentClass = currentClass;
+        this.indexLoads(currentMethod);
 //        this.delegate = new MixinVerifier(
 //                ASM.API_VERSION,
 //                Type.getObjectType(currentClass.name),
@@ -55,6 +61,16 @@ class UseSiteTypeInferenceInterpreter extends Interpreter<BaseValue> {
 //                Bytecode.hasFlag(currentClass, ACC_INTERFACE)
 //        );
         this.delegate = new SimpleInterpreter();
+    }
+
+    public static void test(ClassNode classNode, MethodNode method) {
+        try {
+            UseSiteTypeInferenceInterpreter interpreter = new UseSiteTypeInferenceInterpreter(classNode, method);
+            Object frames = new Analyzer<>(interpreter).analyze(classNode.name, method);
+            int x = 0;
+        } catch (AnalyzerException ex) {
+            ex.printStackTrace();
+        }
     }
 
     @Override
@@ -69,11 +85,20 @@ class UseSiteTypeInferenceInterpreter extends Interpreter<BaseValue> {
 
     @Override
     public BaseValue copyOperation(AbstractInsnNode insn, BaseValue value) throws AnalyzerException {
-        if (insn.getOpcode() == ASTORE) {
-            if (value instanceof TrackedValue) {
-                return new TrackedLocalValue((TrackedValue) value);
+        if (insn.getOpcode() == ALOAD) {
+            Integer loadIndex = this.unknownLoadIndex.get(insn);
+            Type knownLoadType = this.knownLoadTypes.get(insn);
+            if (loadIndex == null) {
+                if (value instanceof TrackedValue) {
+                    ((TrackedValue) value).requireSubtype(knownLoadType, this.loadLookup);
+                }
+                return value;
             }
-            return new TrackedLocalValue(((UntrackedValue) value).getType());
+            this.constraintsByLoad.get(insn).offerInputType(value.getType());
+            if (value instanceof TrackedValue) {
+                return ((TrackedValue) value).withLoad(loadIndex);
+            }
+            return new TrackedValue(value.getType(), loadIndex);
         }
         return value;
     }
@@ -84,16 +109,16 @@ class UseSiteTypeInferenceInterpreter extends Interpreter<BaseValue> {
             TrackedValue tracked = (TrackedValue) value;
             switch (insn.getOpcode()) {
                 case GETFIELD:
-                    tracked.requireSubtype(Type.getObjectType(((FieldInsnNode) insn).owner));
+                    tracked.requireSubtype(Type.getObjectType(((FieldInsnNode) insn).owner), this.loadLookup);
                     break;
                 case ARRAYLENGTH:
-                    tracked.requireArrayType();
+                    tracked.requireArrayType(this.loadLookup);
                     break;
                 case ATHROW:
-                    tracked.requireSubtype(Type.getObjectType("java/lang/Throwable"));
+                    tracked.requireSubtype(Type.getObjectType("java/lang/Throwable"), this.loadLookup);
                     break;
                 case PUTSTATIC:
-                    tracked.requireSubtype(Type.getType(((FieldInsnNode) insn).desc));
+                    tracked.requireSubtype(Type.getType(((FieldInsnNode) insn).desc), this.loadLookup);
                     break;
             }
         }
@@ -106,31 +131,31 @@ class UseSiteTypeInferenceInterpreter extends Interpreter<BaseValue> {
             TrackedValue tracked = (TrackedValue) value1;
             switch (insn.getOpcode()) {
                 case IALOAD:
-                    tracked.requireSubtype(Type.getType("[I"));
+                    tracked.requireSubtype(Type.getType("[I"), this.loadLookup);
                     break;
                 case LALOAD:
-                    tracked.requireSubtype(Type.getType("[L"));
+                    tracked.requireSubtype(Type.getType("[J"), this.loadLookup);
                     break;
                 case FALOAD:
-                    tracked.requireSubtype(Type.getType("[F"));
+                    tracked.requireSubtype(Type.getType("[F"), this.loadLookup);
                     break;
                 case DALOAD:
-                    tracked.requireSubtype(Type.getType("[D"));
+                    tracked.requireSubtype(Type.getType("[D"), this.loadLookup);
                     break;
                 case AALOAD:
-                    tracked.requireSubtype(Type.getType("[Ljava/lang/Object;"));
-                    return new TrackedArrayValue(tracked);
+                    tracked.requireSubtype(Type.getType("[Ljava/lang/Object;"), this.loadLookup);
+                    return tracked.elementValue();
                 case BALOAD:
-                    tracked.requireSmallArrayType();
+                    tracked.requireSmallArrayType(this.loadLookup);
                     break;
                 case CALOAD:
-                    tracked.requireSubtype(Type.getType("[C"));
+                    tracked.requireSubtype(Type.getType("[C"), this.loadLookup);
                     break;
                 case SALOAD:
-                    tracked.requireSubtype(Type.getType("[S"));
+                    tracked.requireSubtype(Type.getType("[S"), this.loadLookup);
                     break;
                 case PUTFIELD:
-                    tracked.requireSubtype(Type.getObjectType(((FieldInsnNode) insn).owner));
+                    tracked.requireSubtype(Type.getObjectType(((FieldInsnNode) insn).owner), this.loadLookup);
                     break;
             }
         }
@@ -138,7 +163,7 @@ class UseSiteTypeInferenceInterpreter extends Interpreter<BaseValue> {
             TrackedValue tracked = (TrackedValue) value2;
             switch (insn.getOpcode()) {
                 case PUTFIELD:
-                    tracked.requireSubtype(Type.getType(((FieldInsnNode) insn).desc));
+                    tracked.requireSubtype(Type.getType(((FieldInsnNode) insn).desc), this.loadLookup);
                     break;
             }
         }
@@ -151,37 +176,37 @@ class UseSiteTypeInferenceInterpreter extends Interpreter<BaseValue> {
             TrackedValue tracked = (TrackedValue) value1;
             switch (insn.getOpcode()) {
                 case IASTORE:
-                    tracked.requireSubtype(Type.getType("[I"));
+                    tracked.requireSubtype(Type.getType("[I"), this.loadLookup);
                     break;
                 case LASTORE:
-                    tracked.requireSubtype(Type.getType("[L"));
+                    tracked.requireSubtype(Type.getType("[J"), this.loadLookup);
                     break;
                 case FASTORE:
-                    tracked.requireSubtype(Type.getType("[F"));
+                    tracked.requireSubtype(Type.getType("[F"), this.loadLookup);
                     break;
                 case DASTORE:
-                    tracked.requireSubtype(Type.getType("[D"));
+                    tracked.requireSubtype(Type.getType("[D"), this.loadLookup);
                     break;
                 case AASTORE:
-                    tracked.requireSubtype(Type.getType("[Ljava/lang/Object;"));
+                    tracked.requireSubtype(Type.getType("[Ljava/lang/Object;"), this.loadLookup);
                     break;
                 case BASTORE:
-                    tracked.requireSmallArrayType();
+                    tracked.requireSmallArrayType(this.loadLookup);
                     break;
                 case CASTORE:
-                    tracked.requireSubtype(Type.getType("[C"));
+                    tracked.requireSubtype(Type.getType("[C"), this.loadLookup);
                     break;
                 case SASTORE:
-                    tracked.requireSubtype(Type.getType("[S"));
+                    tracked.requireSubtype(Type.getType("[S"), this.loadLookup);
                     break;
             }
         }
         if (value3 instanceof TrackedValue) {
             TrackedValue tracked = (TrackedValue) value3;
             if (value1 instanceof TrackedValue) {
-                tracked.requireSubtypeOfElementType((TrackedValue) value1);
+                tracked.requireSubtypeOfElementType((TrackedValue) value1, this.loadLookup);
             } else {
-                tracked.requireSubtype(Util.getElementType(((UntrackedValue) value1).getType()));
+                tracked.requireSubtype(value1.getType().getElementType(), this.loadLookup);
             }
         }
 
@@ -212,7 +237,7 @@ class UseSiteTypeInferenceInterpreter extends Interpreter<BaseValue> {
         for (int i = 0; i < values.size(); i++) {
             BaseValue value = values.get(i);
             if (value instanceof TrackedValue) {
-                ((TrackedValue) value).requireSubtype(expected.get(i));
+                ((TrackedValue) value).requireSubtype(expected.get(i), this.loadLookup);
             }
         }
         return wrapUntracked(delegate.naryOperation(insn, null));
@@ -221,7 +246,7 @@ class UseSiteTypeInferenceInterpreter extends Interpreter<BaseValue> {
     @Override
     public void returnOperation(AbstractInsnNode insn, BaseValue value, BaseValue expected) throws AnalyzerException {
         if (value instanceof TrackedValue) {
-            ((TrackedValue) value).requireSubtype(((UntrackedValue) expected).getType());
+            ((TrackedValue) value).requireSubtype(expected.getType(), this.loadLookup);
         }
     }
 
@@ -234,7 +259,7 @@ class UseSiteTypeInferenceInterpreter extends Interpreter<BaseValue> {
         boolean tracked1 = value1 instanceof TrackedValue;
         boolean tracked2 = value2 instanceof TrackedValue;
         if (tracked1 && tracked2) {
-            return new TrackedMergedValue((TrackedValue) value1, (TrackedValue) value2);
+            return TrackedValue.union((TrackedValue) value1, (TrackedValue) value2);
         }
         if (tracked1) {
             return value1;
@@ -243,22 +268,68 @@ class UseSiteTypeInferenceInterpreter extends Interpreter<BaseValue> {
             return value2;
         }
 
-        UntrackedValue untracked1 = (UntrackedValue) value1;
-        UntrackedValue untracked2 = (UntrackedValue) value2;
-
-        if (untracked1.getType() == null || untracked2.getType() == null) {
-            return new UntrackedValue(null);
+        if (value1.getType() == null || value2.getType() == null) {
+            return new BaseValue(null);
         }
 
-        // TODO maybe
-        return new UntrackedValue(MixinVerifier.getCommonSupertype(untracked1.getType(), untracked2.getType()));
+        return new BaseValue(ComplexType.getCommonSupertype(value1.getType(), value2.getType()));
     }
 
-    private static UntrackedValue wrapUntracked(BasicValue value) {
-        return value == null ? null : new UntrackedValue(value.getType());
+    private static BaseValue wrapUntracked(BasicValue value) {
+        if (value == null) {
+            return null;
+        }
+        if (value.getType() == null) {
+            return new BaseValue(null);
+        }
+        return new BaseValue(new ComplexType(value.getType()));
     }
 
-    private static BasicValue unwrapUntracked(BaseValue value) {
-        return new BasicValue(((UntrackedValue) value).getType());
+    private void indexLoads(MethodNode method) {
+        InsnList insns = method.instructions;
+        List<LocalVariableNode> locals = /*method.localVariables != null ? method.localVariables :*/ Collections.emptyList();
+        LocalVariableNode[][] localsByStartIndex = new LocalVariableNode[method.instructions.size()][method.maxLocals];
+
+        long[] lvtEvents = new long[locals.size() * 2];
+        int nextEvent = 0;
+        for (LocalVariableNode local : locals) {
+            localsByStartIndex[insns.indexOf(local.start)][local.index] = local;
+            lvtEvents[nextEvent++] = ((long) insns.indexOf(local.start) << 33) | (1L << 32) | local.index;
+            lvtEvents[nextEvent++] = ((long) insns.indexOf(local.end) << 33) | local.index;
+        }
+        Arrays.sort(lvtEvents);
+        nextEvent = 0;
+
+        LocalVariableNode[] knownLocals = new LocalVariableNode[method.maxLocals];
+        int pc = 0;
+        for (AbstractInsnNode insn : insns.toArray()) {
+            while (nextEvent < lvtEvents.length) {
+                long event = lvtEvents[nextEvent];
+                int eventLoc = (int) (event >>> 33);
+                if (eventLoc != pc) {
+                    break;
+                }
+                nextEvent++;
+
+                boolean isStart = ((event >>> 32) & 1) != 0;
+                int localIndex = (int) event;
+
+                knownLocals[localIndex] = isStart ? localsByStartIndex[pc][localIndex] : null;
+            }
+
+            if (Util.isLoad(insn)) {
+                LocalVariableNode knownLocal = knownLocals[Util.getLocalIndex(insn)];
+                if (knownLocal == null) {
+                    int index = this.unknownLoads.size();
+                    this.unknownLoads.add(insn);
+                    this.unknownLoadIndex.put(insn, index);
+                    this.constraintsByLoad.put(insn, new TypeConstraints());
+                } else {
+                    this.knownLoadTypes.put(insn, Type.getType(knownLocal.desc));
+                }
+            }
+
+            pc++;
+        }
     }
 }

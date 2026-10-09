@@ -25,11 +25,43 @@
 
 package org.spongepowered.asm.util.locals;
 
-import java.util.function.Supplier;
+import java.util.Objects;
 
-import org.objectweb.asm.Type;
 import org.objectweb.asm.tree.analysis.Value;
 
-public interface BaseValue extends Value {
-    public Supplier<Type> getTypeProvider();
+public class BaseValue implements Value {
+    protected final ComplexType type;
+
+    public BaseValue(ComplexType type) {
+        this.type = type;
+    }
+
+    public ComplexType getType() {
+        return this.type;
+    }
+
+    public BaseValue withType(ComplexType type) {
+        return new BaseValue(type);
+    }
+
+    @Override
+    public int getSize() {
+        return this.type != null ? this.type.getSize() : 1;
+    }
+
+    @Override
+    public boolean equals(Object obj) {
+        if (this == obj) {
+            return true;
+        }
+        if (obj == null || obj.getClass() != BaseValue.class) {
+            return false;
+        }
+        return Objects.equals(this.type, ((BaseValue) obj).type);
+    }
+
+    @Override
+    public String toString() {
+        return Objects.toString(this.type);
+    }
 }

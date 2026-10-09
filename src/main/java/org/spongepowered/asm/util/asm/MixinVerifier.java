@@ -35,7 +35,7 @@ import java.util.List;
  * Verifier which handles class info lookups via {@link ClassInfo}
  */
 public class MixinVerifier extends SimpleVerifier {
-    private static final Type OBJECT_TYPE = Type.getType(Object.class);
+    public static final Type OBJECT_TYPE = Type.getType(Object.class);
 
     public MixinVerifier(int api, Type currentClass, Type currentSuperClass, List<Type> currentClassInterfaces, boolean isInterface) {
         super(api, currentClass, currentSuperClass, currentClassInterfaces, isInterface);

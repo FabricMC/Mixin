@@ -25,64 +25,85 @@
 
 package org.spongepowered.asm.util.locals;
 
-import java.util.Collections;
-import java.util.HashSet;
-import java.util.Set;
+import java.util.*;
 
 import org.objectweb.asm.Opcodes;
 import org.objectweb.asm.Type;
 import org.objectweb.asm.tree.AbstractInsnNode;
+import org.objectweb.asm.tree.IincInsnNode;
+import org.objectweb.asm.tree.VarInsnNode;
 import org.objectweb.asm.tree.analysis.BasicInterpreter;
 import org.spongepowered.asm.mixin.transformer.ClassInfo;
+import org.spongepowered.asm.util.asm.MixinVerifier;
 
+import com.google.common.base.Predicate;
 import com.google.common.base.Strings;
 
 class Util {
-    public static boolean isStore(AbstractInsnNode insn) {
-        return Opcodes.ISTORE <= insn.getOpcode() && insn.getOpcode() <= Opcodes.ASTORE;
+    public static boolean isLoad(AbstractInsnNode insn) {
+        return Opcodes.ILOAD <= insn.getOpcode() && insn.getOpcode() <= Opcodes.ALOAD || insn.getOpcode() == Opcodes.IINC;
+    }
+
+    public static int getLocalIndex(AbstractInsnNode insn) {
+        if (insn instanceof VarInsnNode) {
+            return ((VarInsnNode) insn).var;
+        }
+        if (insn instanceof IincInsnNode) {
+            return ((IincInsnNode) insn).var;
+        }
+        return -1;
     }
 
     public static Type getElementType(Type arrayType) {
         if (arrayType.equals(BasicInterpreter.NULL_TYPE)) {
             return BasicInterpreter.NULL_TYPE;
         }
+        if (arrayType.getSort() != Type.ARRAY) {
+            return null;
+        }
         return Type.getType(arrayType.getDescriptor().substring(1));
     }
 
     public static Set<Type> getAllSupertypes(Type type) {
-        if (type.getSort() < Type.ARRAY) {
-            return Collections.singleton(type);
-        }
-
         Set<Type> result = new HashSet<>();
-        result.add(type);
+        walkSupertypes(type, result::add);
+        return result;
+    }
 
+    public static void walkSupertypes(Type startType, Predicate<Type> shouldContinue) {
+        Deque<Type> queue = new ArrayDeque<>();
+        queue.addLast(startType);
+
+        while (!queue.isEmpty()) {
+            Type type = queue.removeFirst();
+            if (shouldContinue.test(type)) {
+                queue.addAll(Util.directSupertypes(type));
+            }
+        }
+    }
+
+    private static List<Type> directSupertypes(Type type) {
+        List<Type> result = new ArrayList<>();
         if (type.getSort() == Type.ARRAY) {
-            int dims = type.getDimensions();
-            Type innermostType = type.getElementType();
-
-            for (int nestingLevel = 0; nestingLevel < dims; nestingLevel++) {
-                String prefix = Strings.repeat("[", nestingLevel);
-                result.add(Type.getType(prefix + "Ljava/lang/Object;"));
-                result.add(Type.getType(prefix + "Ljava/lang/Cloneable;"));
-                result.add(Type.getType(prefix + "Ljava/io/Serializable;"));
+            Type elementType = Util.getElementType(type);
+            if (elementType.getSort() < Type.ARRAY || elementType.equals(MixinVerifier.OBJECT_TYPE)) {
+                result.add(MixinVerifier.OBJECT_TYPE);
+                result.add(Type.getObjectType("java/io/Serializable"));
+                result.add(Type.getObjectType("java/lang/Cloneable"));
+            } else {
+                for (Type elementSupertype : Util.directSupertypes(elementType)) {
+                    result.add(Type.getType("[" + elementSupertype));
+                }
             }
-
-            String prefix = Strings.repeat("[", dims);
-            for (Type innermostSuperType : getAllSupertypes(innermostType)) {
-                result.add(Type.getType(prefix + innermostSuperType.getDescriptor()));
+        } else {
+            ClassInfo info = ClassInfo.forName(type.getInternalName());
+            if (info.getSuperName() != null) {
+                result.add(Type.getObjectType(info.getSuperName()));
             }
-            return result;
+            for (String interfaceName : info.getInterfaces()) {
+                result.add(Type.getObjectType(interfaceName));
+            }
         }
-
-        ClassInfo info = ClassInfo.forName(type.getInternalName());
-        if (info.getSuperName() != null) {
-            result.addAll(getAllSupertypes(Type.getObjectType(info.getSuperName())));
-        }
-        for (String interfaceName : info.getInterfaces()) {
-            result.addAll(getAllSupertypes(Type.getObjectType(interfaceName)));
-        }
-
         return result;
     }
 }

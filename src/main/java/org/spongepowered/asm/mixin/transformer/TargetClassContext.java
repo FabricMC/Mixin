@@ -53,6 +53,7 @@ import org.spongepowered.asm.util.Annotations;
 import org.spongepowered.asm.util.Bytecode;
 import org.spongepowered.asm.util.ClassSignature;
 import org.spongepowered.asm.util.Constants;
+import org.spongepowered.asm.util.locals.UseSiteTypeInferenceInterpreter;
 import org.spongepowered.asm.util.perf.Profiler;
 import org.spongepowered.asm.util.perf.Profiler.Section;
 
@@ -415,6 +416,9 @@ final class TargetClassContext extends ClassContext implements ITargetClassConte
         Section timer = this.profiler.begin("preapply");
         this.preApply();
         timer = timer.next("apply");
+        for (MethodNode method : this.classNode.methods) {
+            UseSiteTypeInferenceInterpreter.test(this.classNode, method);
+        }
         this.apply();
         timer = timer.next("postapply");
         this.postApply();

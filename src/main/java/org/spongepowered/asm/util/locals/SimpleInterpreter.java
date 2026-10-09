@@ -28,10 +28,18 @@ package org.spongepowered.asm.util.locals;
 import org.objectweb.asm.Type;
 import org.objectweb.asm.tree.analysis.BasicInterpreter;
 import org.objectweb.asm.tree.analysis.BasicValue;
+import org.spongepowered.asm.util.asm.ASM;
 
 final class SimpleInterpreter extends BasicInterpreter {
+    public SimpleInterpreter() {
+        super(ASM.API_VERSION);
+    }
+
     @Override
     public BasicValue newValue(Type type) {
+        if (type != null && type.getSort() == Type.VOID) {
+            return null;
+        }
         return new BasicValue(type);
     }
 }
