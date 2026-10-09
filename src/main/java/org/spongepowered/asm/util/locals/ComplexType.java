@@ -104,9 +104,20 @@ public class ComplexType {
                         return false;
                     }
                     // It's new but it might supersede some existing bounds
-                    Set<Type> allNewSupers = Util.getAllSupertypes(superType);
-                    finalBounds.removeAll(allNewSupers);
-                    allFinalSupers.addAll(allNewSupers);
+                    Util.walkSupertypes(superType, superSuperType -> {
+                        if (finalBounds.remove(superSuperType)) {
+                            // We already have this as a bound
+                            // We therefore must know about all its supertypes already, so don't need to add them to
+                            // allFinalSupers
+                            // We also know none of *this* supertype's supertypes will be bounds themselves
+                            return false;
+                        }
+                        if (!allFinalSupers.add(superSuperType)) {
+                            // We've already seen it and therefore its supertypes
+                            return false;
+                        }
+                        return true;
+                    });
                     finalBounds.add(superType);
                     return false;
                 }
