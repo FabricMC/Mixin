@@ -28,16 +28,12 @@ package org.spongepowered.asm.util.locals;
 import java.util.*;
 
 import org.objectweb.asm.Type;
-import org.spongepowered.asm.mixin.transformer.ClassInfo;
-
-import com.google.common.base.Strings;
 
 public class TypeConstraints {
     private ComplexType inputType;
     private int minArrayDepth;
     private int smallArrayDepth = -1;
-    private final Set<Type> hardConstraints = new HashSet<>();
-    private final Set<Type> softConstraints = new HashSet<>();
+    private final Set<Type> requiredSupertypes = new HashSet<>();
     private final List<Map.Entry<TrackedValue, Integer>> trickyConstraints = new ArrayList<>();
 
     public void offerInputType(ComplexType inputType) {
@@ -57,22 +53,7 @@ public class TypeConstraints {
     }
 
     public void requireSubtype(Type expected) {
-        if (expected.getSort() == Type.ARRAY) {
-            Type elementType = expected.getElementType();
-            if (elementType.getSort() == Type.OBJECT) {
-                if (ClassInfo.forName(elementType.getInternalName()).isInterface()) {
-                    this.softConstraints.add(expected);
-                    this.hardConstraints.add(Type.getType(Strings.repeat("[", expected.getDimensions()) + "Ljava/lang/Object;"));
-                    return;
-                }
-            }
-        } else if (expected.getSort() == Type.OBJECT) {
-            if (ClassInfo.forName(expected.getInternalName()).isInterface()) {
-                this.softConstraints.add(expected);
-                return;
-            }
-        }
-        this.hardConstraints.add(expected);
+        this.requiredSupertypes.add(expected);
     }
 
     public void requireSubtypeOfElementType(TrackedValue arrayValue, int arrayDepth) {

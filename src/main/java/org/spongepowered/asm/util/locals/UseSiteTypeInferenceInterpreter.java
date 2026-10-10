@@ -30,10 +30,7 @@ import java.util.function.IntFunction;
 
 import org.objectweb.asm.Type;
 import org.objectweb.asm.tree.*;
-import org.objectweb.asm.tree.analysis.Analyzer;
-import org.objectweb.asm.tree.analysis.AnalyzerException;
-import org.objectweb.asm.tree.analysis.BasicValue;
-import org.objectweb.asm.tree.analysis.Interpreter;
+import org.objectweb.asm.tree.analysis.*;
 import org.spongepowered.asm.util.Constants;
 import org.spongepowered.asm.util.asm.ASM;
 
@@ -41,6 +38,7 @@ import static org.objectweb.asm.Opcodes.*;
 
 public class UseSiteTypeInferenceInterpreter extends Interpreter<BaseValue> {
     private final ClassNode currentClass;
+    private final MethodNode currentMethod;
     private final SimpleInterpreter delegate;
     private final List<AbstractInsnNode> unknownLoads = new ArrayList<>();
     private final Map<AbstractInsnNode, Integer> unknownLoadIndex = new IdentityHashMap<>();
@@ -52,7 +50,8 @@ public class UseSiteTypeInferenceInterpreter extends Interpreter<BaseValue> {
     private UseSiteTypeInferenceInterpreter(ClassNode currentClass, MethodNode currentMethod) {
         super(ASM.API_VERSION);
         this.currentClass = currentClass;
-        this.indexLoads(currentMethod);
+        this.currentMethod = currentMethod;
+        this.indexLoads();
 //        this.delegate = new MixinVerifier(
 //                ASM.API_VERSION,
 //                Type.getObjectType(currentClass.name),
@@ -63,14 +62,18 @@ public class UseSiteTypeInferenceInterpreter extends Interpreter<BaseValue> {
         this.delegate = new SimpleInterpreter();
     }
 
-    public static void test(ClassNode classNode, MethodNode method) {
+    private void run() {
         try {
-            UseSiteTypeInferenceInterpreter interpreter = new UseSiteTypeInferenceInterpreter(classNode, method);
-            Object frames = new Analyzer<>(interpreter).analyze(classNode.name, method);
+            Frame<BaseValue>[] frames = new Analyzer<>(this).analyze(this.currentClass.name, this.currentMethod);
+            this.constrainKnownLocals(frames);
             int x = 0;
         } catch (AnalyzerException ex) {
             ex.printStackTrace();
         }
+    }
+
+    public static void test(ClassNode classNode, MethodNode method) {
+        new UseSiteTypeInferenceInterpreter(classNode, method).run();
     }
 
     @Override
@@ -87,11 +90,7 @@ public class UseSiteTypeInferenceInterpreter extends Interpreter<BaseValue> {
     public BaseValue copyOperation(AbstractInsnNode insn, BaseValue value) throws AnalyzerException {
         if (insn.getOpcode() == ALOAD) {
             Integer loadIndex = this.unknownLoadIndex.get(insn);
-            Type knownLoadType = this.knownLoadTypes.get(insn);
             if (loadIndex == null) {
-                if (value instanceof TrackedValue) {
-                    ((TrackedValue) value).requireSubtype(knownLoadType, this.loadLookup);
-                }
                 return value;
             }
             this.constraintsByLoad.get(insn).offerInputType(value.getType());
@@ -285,36 +284,34 @@ public class UseSiteTypeInferenceInterpreter extends Interpreter<BaseValue> {
         return new BaseValue(new ComplexType(value.getType()));
     }
 
-    private void indexLoads(MethodNode method) {
-        InsnList insns = method.instructions;
-        List<LocalVariableNode> locals = /*method.localVariables != null ? method.localVariables :*/ Collections.emptyList();
-        LocalVariableNode[][] localsByStartIndex = new LocalVariableNode[method.instructions.size()][method.maxLocals];
+    private void indexLoads() {
+        InsnList insns = this.currentMethod.instructions;
+        List<LocalVariableNode> locals = this.currentMethod.localVariables != null ? this.currentMethod.localVariables : Collections.emptyList();
+        LocalVariableNode[][] localsByStartIndex = new LocalVariableNode[this.currentMethod.instructions.size()][this.currentMethod.maxLocals];
 
         long[] lvtEvents = new long[locals.size() * 2];
         int nextEvent = 0;
         for (LocalVariableNode local : locals) {
             localsByStartIndex[insns.indexOf(local.start)][local.index] = local;
-            lvtEvents[nextEvent++] = ((long) insns.indexOf(local.start) << 33) | (1L << 32) | local.index;
-            lvtEvents[nextEvent++] = ((long) insns.indexOf(local.end) << 33) | local.index;
+            lvtEvents[nextEvent++] = LvtEvent.of(insns.indexOf(local.start), local.index, true);
+            lvtEvents[nextEvent++] = LvtEvent.of(insns.indexOf(local.end), local.index, false);
         }
         Arrays.sort(lvtEvents);
         nextEvent = 0;
 
-        LocalVariableNode[] knownLocals = new LocalVariableNode[method.maxLocals];
-        int pc = 0;
-        for (AbstractInsnNode insn : insns.toArray()) {
+        LocalVariableNode[] knownLocals = new LocalVariableNode[this.currentMethod.maxLocals];
+        for (int pc = 0; pc < insns.size(); pc++) {
+            AbstractInsnNode insn = insns.get(pc);
+
             while (nextEvent < lvtEvents.length) {
                 long event = lvtEvents[nextEvent];
-                int eventLoc = (int) (event >>> 33);
-                if (eventLoc != pc) {
+                if (LvtEvent.getPc(event) != pc) {
                     break;
                 }
                 nextEvent++;
 
-                boolean isStart = ((event >>> 32) & 1) != 0;
-                int localIndex = (int) event;
-
-                knownLocals[localIndex] = isStart ? localsByStartIndex[pc][localIndex] : null;
+                int localIndex = LvtEvent.getLocalIndex(event);
+                knownLocals[localIndex] = LvtEvent.isStart(event) ? localsByStartIndex[pc][localIndex] : null;
             }
 
             if (Util.isLoad(insn)) {
@@ -328,8 +325,50 @@ public class UseSiteTypeInferenceInterpreter extends Interpreter<BaseValue> {
                     this.knownLoadTypes.put(insn, Type.getType(knownLocal.desc));
                 }
             }
+        }
+    }
 
-            pc++;
+    private void constrainKnownLocals(Frame<BaseValue>[] frames) {
+        if (this.currentMethod.localVariables == null) {
+            return;
+        }
+        InsnList insns = this.currentMethod.instructions;
+
+        for (LocalVariableNode local : this.currentMethod.localVariables) {
+            int start = insns.indexOf(local.start);
+            int end = insns.indexOf(local.end);
+            Type localType = Type.getType(local.desc);
+
+            for (int pc = start; pc < end; pc++) {
+                Frame<BaseValue> frame = frames[pc];
+                if (frame == null) {
+                    continue;
+                }
+
+                BaseValue localValue = frame.getLocal(local.index);
+                if (localValue instanceof TrackedValue) {
+                    ((TrackedValue) localValue).requireSubtype(localType, this.loadLookup);
+                }
+            }
+        }
+    }
+
+    private static class LvtEvent {
+        public static long of(int pc, int localIndex, boolean isStart) {
+            long startFlag = isStart ? 1 : 0;
+            return ((long) pc << 33) | (startFlag << 32) | localIndex;
+        }
+
+        public static int getPc(long event) {
+            return (int) (event >>> 33);
+        }
+
+        public static int getLocalIndex(long event) {
+            return (int) event;
+        }
+
+        public static boolean isStart(long event) {
+            return ((event >>> 32) & 1) != 0;
         }
     }
 }
