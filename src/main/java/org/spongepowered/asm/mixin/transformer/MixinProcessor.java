@@ -251,8 +251,8 @@ class MixinProcessor {
             try {
                 auditLogger.info("Force-loading class {}", target);
                 this.service.getClassProvider().findClass(target, false);
-            } catch (ClassNotFoundException ex) {
-                auditLogger.error("Could not force-load " + target, ex);
+            } catch (Throwable th) {
+                auditLogger.error("Could not force-load " + target, th);
             }
         }
         
@@ -386,6 +386,9 @@ class MixinProcessor {
     }
 
     synchronized boolean couldTransformClass(MixinEnvironment environment, String name) {
+        if (true) {
+            return true;
+        }
         if (environment != MixinEnvironment.getCurrentEnvironment()) {
             throw new MixinException("Current environment must match the supplied environment");
         }

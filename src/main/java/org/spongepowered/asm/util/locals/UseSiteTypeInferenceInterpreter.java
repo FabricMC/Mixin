@@ -66,6 +66,8 @@ public class UseSiteTypeInferenceInterpreter extends Interpreter<BaseValue> {
         try {
             Frame<BaseValue>[] frames = new Analyzer<>(this).analyze(this.currentClass.name, this.currentMethod);
             this.constrainKnownLocals(frames);
+
+            this.solveConstraints();
             int x = 0;
         } catch (AnalyzerException ex) {
             ex.printStackTrace();
@@ -286,7 +288,7 @@ public class UseSiteTypeInferenceInterpreter extends Interpreter<BaseValue> {
 
     private void indexLoads() {
         InsnList insns = this.currentMethod.instructions;
-        List<LocalVariableNode> locals = this.currentMethod.localVariables != null ? this.currentMethod.localVariables : Collections.emptyList();
+        List<LocalVariableNode> locals = /*this.currentMethod.localVariables != null ? this.currentMethod.localVariables :*/ Collections.emptyList();
         LocalVariableNode[][] localsByStartIndex = new LocalVariableNode[this.currentMethod.instructions.size()][this.currentMethod.maxLocals];
 
         long[] lvtEvents = new long[locals.size() * 2];
@@ -350,6 +352,27 @@ public class UseSiteTypeInferenceInterpreter extends Interpreter<BaseValue> {
                     ((TrackedValue) localValue).requireSubtype(localType, this.loadLookup);
                 }
             }
+        }
+    }
+
+    private void solveConstraints() {
+        for (TypeConstraints constraints : this.constraintsByLoad.values()) {
+            constraints.solveLocal();
+        }
+
+        LinkedHashSet<TypeConstraints> queue = new LinkedHashSet<>(this.constraintsByLoad.values());
+        while (!queue.isEmpty()) {
+            Iterator<TypeConstraints> iter = queue.iterator();
+            TypeConstraints next = iter.next();
+            iter.remove();
+
+            if (next.solveGlobal()) {
+                queue.addAll(next.getDownstream());
+            }
+        }
+
+        for (TypeConstraints constraints : this.constraintsByLoad.values()) {
+            constraints.test();
         }
     }
 

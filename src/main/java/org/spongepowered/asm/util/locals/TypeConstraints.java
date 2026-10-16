@@ -28,13 +28,25 @@ package org.spongepowered.asm.util.locals;
 import java.util.*;
 
 import org.objectweb.asm.Type;
+import org.spongepowered.asm.mixin.transformer.ClassInfo;
+import org.spongepowered.asm.util.asm.MixinVerifier;
+
+import com.google.common.base.Strings;
 
 public class TypeConstraints {
     private ComplexType inputType;
     private int minArrayDepth;
     private int smallArrayDepth = -1;
     private final Set<Type> requiredSupertypes = new HashSet<>();
-    private final List<Map.Entry<TrackedValue, Integer>> trickyConstraints = new ArrayList<>();
+    private final List<Map.Entry<TypeConstraints, Integer>> trickyConstraints = new ArrayList<>();
+    private final List<TypeConstraints> downstream = new ArrayList<>();
+    private Type hardConstraint = MixinVerifier.OBJECT_TYPE;
+    private final Set<Type> softConstraints = new HashSet<>();
+    private final Set<Type> allSupertypes = new HashSet<>();
+
+    {
+        this.allSupertypes.add(MixinVerifier.OBJECT_TYPE);
+    }
 
     public void offerInputType(ComplexType inputType) {
         if (this.inputType == null) {
@@ -49,6 +61,7 @@ public class TypeConstraints {
     }
 
     public void requireSmallArrayType(int arrayDepth) {
+        this.requireArrayType(arrayDepth);
         this.smallArrayDepth = arrayDepth;
     }
 
@@ -56,7 +69,152 @@ public class TypeConstraints {
         this.requiredSupertypes.add(expected);
     }
 
-    public void requireSubtypeOfElementType(TrackedValue arrayValue, int arrayDepth) {
-        this.trickyConstraints.add(new AbstractMap.SimpleEntry<>(arrayValue, arrayDepth));
+    public void requireSubtypeOfElementType(TypeConstraints arrayConstraints, int arrayDepth) {
+        arrayConstraints.downstream.add(this);
+        this.trickyConstraints.add(new AbstractMap.SimpleEntry<>(arrayConstraints, arrayDepth));
+    }
+
+    public List<TypeConstraints> getDownstream() {
+        return this.downstream;
+    }
+
+    public void solveLocal() {
+        for (Type requiredSupertype : this.requiredSupertypes) {
+            this.addConstraint(requiredSupertype);
+        }
+        if (this.isUnsolvable()) {
+            return;
+        }
+        if (this.minArrayDepth > 0) {
+            Optional<Type> requiredElementType = this.inputType.getBounds().stream()
+                    .filter(it -> it.getSort() == Type.ARRAY && it.getDimensions() >= this.minArrayDepth)
+                    .map(it -> Type.getType(it.getDescriptor().substring(this.minArrayDepth)))
+                    .findFirst();
+            if (requiredElementType.isPresent()) {
+                Type elementType = requiredElementType.get();
+                if (elementType.getSort() >= Type.ARRAY) {
+                    elementType = MixinVerifier.OBJECT_TYPE;
+                }
+                this.addHardConstraint(Type.getType(Strings.repeat("[", this.minArrayDepth) + elementType));
+            } else {
+                String prefix = Strings.repeat("[", this.minArrayDepth - 1);
+                this.addSoftConstraint(Type.getType(prefix + "Ljava/lang/Cloneable;"));
+                this.addSoftConstraint(Type.getType(prefix + "Ljava/io/Serializable;"));
+            }
+        }
+    }
+
+    public boolean solveGlobal() {
+        if (this.isUnsolvable()) {
+            return false;
+        }
+        boolean changed = false;
+        for (Map.Entry<TypeConstraints, Integer> entry : this.trickyConstraints) {
+            TypeConstraints arrayConstraints = entry.getKey();
+            int arrayDepth = entry.getValue();
+
+            if (arrayConstraints.isUnsolvable()) {
+                this.markUnsolvable();
+                return true;
+            }
+
+            changed |= this.addHardConstraint(Type.getType(arrayConstraints.hardConstraint.getDescriptor().substring(arrayDepth)));
+            for (Type softConstraint : arrayConstraints.softConstraints) {
+                changed |= this.addSoftConstraint(Type.getType(softConstraint.getDescriptor().substring(arrayDepth)));
+            }
+        }
+        return changed;
+    }
+
+    private boolean addConstraint(Type constraint) {
+        if (this.isSoftConstraint(constraint)) {
+            return this.addSoftConstraint(constraint);
+        } else {
+            return this.addHardConstraint(constraint);
+        }
+    }
+
+    private boolean addHardConstraint(Type constraint) {
+        if (this.isUnsolvable() || allSupertypes.contains(constraint)) {
+            return false;
+        }
+        if (!Util.hasSupertype(constraint, this.hardConstraint)) {
+            // Conflict
+            this.markUnsolvable();
+            return true;
+        }
+
+        Util.walkSupertypes(constraint, supertype -> {
+            // Didn't have a soft constraint and didn't know about the supertype
+            //  true - might supersede some other soft constraints
+            // Didn't have a soft constraint but knew about the supertype
+            //  false - could we have a soft constraint on a broader supertype? no, we knew about it and so it must be superseded by some other constraint
+            // Had a soft constraint but didn't know about the supertype
+            //  false - no need to consider any further supertypes since we had a soft constraint so they're registered already
+            // Had a soft constraint and knew about the supertype
+            //  false - it's removed so we've superseded it
+            return !this.softConstraints.remove(supertype) && this.allSupertypes.add(supertype);
+        });
+
+        this.hardConstraint = constraint;
+        return true;
+    }
+
+    private boolean addSoftConstraint(Type constraint) {
+        if (this.isUnsolvable() || allSupertypes.contains(constraint)) {
+            return false;
+        }
+        if (constraint.getSort() == Type.ARRAY) {
+            // NB must be an interface array
+            this.addHardConstraint(Type.getType(Strings.repeat("[", constraint.getDimensions()) + "Ljava/lang/Object;"));
+            if (this.isUnsolvable()) {
+                return true;
+            }
+        }
+
+        Util.walkSupertypes(constraint, supertype -> {
+            // Didn't have a soft constraint and didn't know about the supertype
+            //  true - might supersede some other soft constraints
+            // Didn't have a soft constraint but knew about the supertype
+            //  false - could we have a soft constraint on a broader supertype? no, we knew about it and so it must be superseded by some other constraint
+            // Had a soft constraint but didn't know about the supertype
+            //  false - no need to consider any further supertypes since we had a soft constraint so they're registered already
+            // Had a soft constraint and knew about the supertype
+            //  false - it's removed so we've superseded it
+            return !this.softConstraints.remove(supertype) && this.allSupertypes.add(supertype);
+        });
+
+        this.softConstraints.add(constraint);
+
+        return true;
+    }
+
+    private boolean isSoftConstraint(Type type) {
+        if (type.getSort() == Type.ARRAY) {
+            Type elementType = type.getElementType();
+            return elementType.getSort() == Type.OBJECT && this.isSoftConstraint(elementType);
+        }
+        return ClassInfo.forName(type.getInternalName()).isInterface();
+    }
+
+    private boolean isUnsolvable() {
+        return this.hardConstraint.equals(MixinVerifier.NULL_TYPE);
+    }
+
+    private void markUnsolvable() {
+        this.hardConstraint = MixinVerifier.NULL_TYPE;
+        this.softConstraints.clear();
+    }
+
+    public void test() {
+        if (this.isUnsolvable()) {
+            return;
+        }
+        if (this.smallArrayDepth > 0 && !this.hardConstraint.equals(Type.getType(boolean[].class)) && !this.hardConstraint.equals(Type.getType(byte[].class))) {
+            System.err.println("aaa");
+        }
+        if (this.minArrayDepth > 0 && (this.hardConstraint.getSort() != Type.ARRAY || this.hardConstraint.getDimensions() < this.minArrayDepth)) {
+            System.err.println("bbb");
+        }
     }
 }

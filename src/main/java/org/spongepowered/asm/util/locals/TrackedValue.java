@@ -154,7 +154,7 @@ public class TrackedValue extends BaseValue {
 
     public void requireSmallArrayType(IntFunction<TypeConstraints> loadLookup) {
         this.forEachRelevantLoad((loadIndex, arrayDepth) -> {
-            loadLookup.apply(loadIndex).requireSmallArrayType(arrayDepth);
+            loadLookup.apply(loadIndex).requireSmallArrayType(arrayDepth + 1);
         });
     }
 
@@ -186,7 +186,10 @@ public class TrackedValue extends BaseValue {
 
     public void requireSubtypeOfElementType(TrackedValue arrayValue, IntFunction<TypeConstraints> loadLookup) {
         this.forEachRelevantLoad((loadIndex, arrayDepth) -> {
-            loadLookup.apply(loadIndex).requireSubtypeOfElementType(arrayValue, arrayDepth);
+            TypeConstraints constraints = loadLookup.apply(loadIndex);
+            arrayValue.forEachRelevantLoad((arrayLoadIndex, outerArrayDepth) -> {
+                constraints.requireSubtypeOfElementType(loadLookup.apply(arrayLoadIndex), outerArrayDepth + 1 - arrayDepth);
+            });
         });
     }
 

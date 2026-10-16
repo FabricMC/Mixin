@@ -26,6 +26,7 @@
 package org.spongepowered.asm.util.locals;
 
 import java.util.*;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import org.objectweb.asm.Opcodes;
 import org.objectweb.asm.Type;
@@ -37,7 +38,6 @@ import org.spongepowered.asm.mixin.transformer.ClassInfo;
 import org.spongepowered.asm.util.asm.MixinVerifier;
 
 import com.google.common.base.Predicate;
-import com.google.common.base.Strings;
 
 class Util {
     public static boolean isLoad(AbstractInsnNode insn) {
@@ -80,6 +80,28 @@ class Util {
                 queue.addAll(Util.directSupertypes(type));
             }
         }
+    }
+
+    public static boolean hasSupertype(Type subtype, Type supertype) {
+        if (subtype.equals(MixinVerifier.NULL_TYPE)) {
+            return true;
+        }
+        if (supertype.equals(MixinVerifier.NULL_TYPE)) {
+            return false;
+        }
+        boolean[] found = new boolean[1];
+        Set<Type> seen = new HashSet<>();
+        Util.walkSupertypes(subtype, candidate -> {
+            if (found[0]) {
+                return false;
+            }
+            if (candidate.equals(supertype)) {
+                found[0] = true;
+                return false;
+            }
+            return seen.add(candidate);
+        });
+        return found[0];
     }
 
     private static List<Type> directSupertypes(Type type) {
