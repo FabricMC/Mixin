@@ -357,7 +357,7 @@ public final class MemberInfo implements ITargetSelectorRemappable, ITargetSelec
         this.owner = mapping.getOwner();
         this.name = mapping.getSimpleName();
         this.desc = mapping.getDesc();
-        this.matches = Quantifier.SINGLE;
+        this.matches = Quantifier.DEFAULT;
         this.forceField = mapping.getType() == IMapping.Type.FIELD;
         this.input = null;
         this.next = null;
@@ -408,7 +408,14 @@ public final class MemberInfo implements ITargetSelectorRemappable, ITargetSelec
     }
 
     private MemberInfo(MemberInfo original, Quantifier newMatches) {
-        this(original.name, original.owner, original.desc, newMatches, original.next, original.nextDepth, null);
+        this.owner = original.owner;
+        this.name = original.name;
+        this.desc = original.desc;
+        this.matches = newMatches;
+        this.forceField = original.forceField;
+        this.input = null;
+        this.next = original.next;
+        this.nextDepth = original.nextDepth;
     }
 
     @Override
