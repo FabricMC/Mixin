@@ -357,7 +357,7 @@ public final class MemberInfo implements ITargetSelectorRemappable, ITargetSelec
         this.owner = mapping.getOwner();
         this.name = mapping.getSimpleName();
         this.desc = mapping.getDesc();
-        this.matches = Quantifier.SINGLE;
+        this.matches = Quantifier.DEFAULT;
         this.forceField = mapping.getType() == IMapping.Type.FIELD;
         this.input = null;
         this.next = null;
