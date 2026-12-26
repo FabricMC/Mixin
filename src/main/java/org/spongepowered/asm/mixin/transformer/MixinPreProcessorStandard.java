@@ -624,19 +624,21 @@ class MixinPreProcessorStandard {
             }
             
             FieldNode target = context.findField(mixinField, shadow);
-            if (target == null) {
-                if (shadow == null) {
-                    context.addMixinField(mixinField);
-                    continue;
-                }
-                target = context.findRemappedField(mixinField);
+
+            if (isShadow) {
                 if (target == null) {
-                    // If this field is a shadow field but is NOT found in the target class, that's bad, mmkay
-                    throw new InvalidMixinException(this.mixin, String.format("@Shadow field %s was not located in the target class %s. %s%s",
-                            mixinField.name, context.getTarget(), context.getReferenceMapper().getStatus(),
-                            MixinPreProcessorStandard.getDynamicInfo(mixinField)));
+                    target = context.findRemappedField(mixinField);
+                    if (target == null) {
+                        // If this field is a shadow field but is NOT found in the target class, that's bad, mmkay
+                        throw new InvalidMixinException(this.mixin, String.format("@Shadow field %s was not located in the target class %s. %s%s",
+                                mixinField.name, context.getTarget(), context.getReferenceMapper().getStatus(),
+                                MixinPreProcessorStandard.getDynamicInfo(mixinField)));
+                    }
+                    mixinField.name = field.renameTo(target.name);
                 }
-                mixinField.name = field.renameTo(target.name);
+            } else if ((FabricUtil.getCompatibility(context) < FabricUtil.COMPATIBILITY_0_17_6 || !field.isUnique()) && target == null) {
+                context.addMixinField(mixinField);
+                continue;
             }
             
             if (field.isUnique()) {
@@ -649,17 +651,23 @@ class MixinPreProcessorStandard {
                     continue;
                 }
 
-                if (this.strictUnique) {
-                    throw new InvalidMixinException(this.mixin, String.format("Field conflict, @Unique field %s in %s cannot overwrite %s%s in %s",
-                            mixinField.name, this.mixin, target.name, target.desc, context.getTarget()));
-                }
-                
-                MixinPreProcessorStandard.logger.warn("Discarding @Unique public field {} in {} because it already exists in {}. "
-                        + "Note that declared FIELD INITIALISERS will NOT be removed!", mixinField.name, this.mixin, context.getTarget());
+                if (target != null) {
+                    if (this.strictUnique) {
+                        throw new InvalidMixinException(this.mixin, String.format("Field conflict, @Unique field %s in %s cannot overwrite %s%s in %s",
+                                mixinField.name, this.mixin, target.name, target.desc, context.getTarget()));
+                    }
 
-                iter.remove();
+                    MixinPreProcessorStandard.logger.warn("Discarding @Unique public field {} in {} because it already exists in {}. "
+                            + "Note that declared FIELD INITIALISERS will NOT be removed!", mixinField.name, this.mixin, context.getTarget());
+
+                    iter.remove();
+                } else {
+                    context.addMixinField(mixinField);
+                }
                 continue;
-            } else if (!Bytecode.compareFlags(mixinField, target, Opcodes.ACC_STATIC)) {
+            }
+
+            if (!Bytecode.compareFlags(mixinField, target, Opcodes.ACC_STATIC)) {
                 if (isShadow) {
                     throw new InvalidMixinException(this.mixin, String.format("STATIC modifier of @Shadow field %s in %s does not match the target",
                             mixinField.name, this.mixin));
