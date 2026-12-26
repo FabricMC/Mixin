@@ -32,13 +32,9 @@ import org.objectweb.asm.Handle;
 import org.objectweb.asm.Opcodes;
 import org.objectweb.asm.Type;
 import org.objectweb.asm.tree.*;
-import org.spongepowered.asm.mixin.Dynamic;
-import org.spongepowered.asm.mixin.MixinEnvironment;
+import org.spongepowered.asm.mixin.*;
 import org.spongepowered.asm.mixin.MixinEnvironment.CompatibilityLevel;
 import org.spongepowered.asm.mixin.MixinEnvironment.Option;
-import org.spongepowered.asm.mixin.Overwrite;
-import org.spongepowered.asm.mixin.Shadow;
-import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.extensibility.IActivityContext.IActivity;
 import org.spongepowered.asm.mixin.gen.Accessor;
 import org.spongepowered.asm.mixin.gen.Invoker;
@@ -534,7 +530,8 @@ class MixinPreProcessorStandard {
         }
 
         MethodNode target = context.findMethod(mixinMethod, null);
-        if (target == null && !synthetic) {
+        if (FabricUtil.getCompatibility(context) < FabricUtil.COMPATIBILITY_0_17_6 &&
+                target == null && !synthetic) {
             return false;
         }
         
@@ -567,7 +564,7 @@ class MixinPreProcessorStandard {
                 try {
                     // will throw exception if bridge methods are incompatible
                     Bytecode.compareBridgeMethods(target, mixinMethod);
-                    MixinPreProcessorStandard.logger.debug("Discarding sythetic bridge method {} in {} because existing method in {} is compatible",
+                    MixinPreProcessorStandard.logger.debug("Discarding synthetic bridge method {} in {} because existing method in {} is compatible",
                             type, mixinMethod.name, this.mixin, context.getTarget());
                     return true;
                 } catch (SyntheticBridgeException ex) {
