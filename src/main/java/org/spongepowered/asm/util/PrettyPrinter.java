@@ -1163,7 +1163,7 @@ public class PrettyPrinter {
     }
 
     private static String makeKvFormat(int keyWidth) {
-        return String.format("%%%ds : %%s", keyWidth);
+        return "%" + keyWidth + "s : %s";
     }
     
     private static String getDefaultLoggerName() {
