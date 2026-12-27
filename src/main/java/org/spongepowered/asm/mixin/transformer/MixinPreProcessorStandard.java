@@ -537,7 +537,7 @@ class MixinPreProcessorStandard {
         
         String type = synthetic ? "synthetic" : "@Unique";
         
-        if (Bytecode.getVisibility(mixinMethod).ordinal() < Visibility.PUBLIC.ordinal()) {
+        if (Bytecode.getVisibility(mixinMethod).isLessThan(Visibility.PUBLIC)) {
             if (method.isConformed()) {
                 mixinMethod.name = method.getName();
             } else {
@@ -618,8 +618,10 @@ class MixinPreProcessorStandard {
             Field field = this.mixin.getClassInfo().findField(mixinField);
             context.transformDescriptor(mixinField);
             field.remapTo(mixinField.desc);
+
+            boolean isUnique = field.isUnique();
             
-            if (field.isUnique() && isShadow) {
+            if (isUnique && isShadow) {
                 throw new InvalidMixinException(this.mixin, String.format("@Shadow field %s cannot be @Unique", mixinField.name));
             }
             
@@ -636,12 +638,12 @@ class MixinPreProcessorStandard {
                     }
                     mixinField.name = field.renameTo(target.name);
                 }
-            } else if ((FabricUtil.getCompatibility(context) < FabricUtil.COMPATIBILITY_0_17_6 || !field.isUnique()) && target == null) {
+            } else if ((FabricUtil.getCompatibility(context) < FabricUtil.COMPATIBILITY_0_17_6 || !isUnique) && target == null) {
                 context.addMixinField(mixinField);
                 continue;
             }
             
-            if (field.isUnique()) {
+            if (isUnique) {
                 if (Bytecode.getVisibility(mixinField).isLessThan(Visibility.PUBLIC)) {
                     String uniqueName = context.getUniqueName(mixinField);
                     MixinPreProcessorStandard.logger.log(this.mixin.getLoggingLevel(), "Renaming @Unique field {}{} to {} in {}",
