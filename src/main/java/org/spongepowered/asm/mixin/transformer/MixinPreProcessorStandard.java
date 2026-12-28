@@ -530,8 +530,8 @@ class MixinPreProcessorStandard {
         }
 
         MethodNode target = context.findMethod(mixinMethod, null);
-        if (FabricUtil.getCompatibility(context) < FabricUtil.COMPATIBILITY_0_17_6 &&
-                target == null && !synthetic) {
+        if (FabricUtil.getCompatibility(context) < FabricUtil.COMPATIBILITY_0_17_6
+                && target == null && !synthetic) {
             return false;
         }
         
