@@ -2197,6 +2197,45 @@ public final class ClassInfo {
     }
 
     /**
+     * Get whether <tt>superType</tt> is the same as, or a supertype of,
+     * <tt>type</tt>. This includes interfaces, and any supertypes added by
+     * mixins.
+     * 
+     * @param superType Potential supertype
+     * @param type Type to check the hierarchy of
+     * @return true if a value of type <tt>type</tt> can be treated as a
+     *      <tt>superType</tt>
+     */
+    public static boolean isSupertype(org.objectweb.asm.Type superType, org.objectweb.asm.Type type) {
+        if (superType.equals(type)) {
+            return true;
+        }
+
+        int superDims = superType.getSort() == org.objectweb.asm.Type.ARRAY ? superType.getDimensions() : 0;
+        int dims = type.getSort() == org.objectweb.asm.Type.ARRAY ? type.getDimensions() : 0;
+        org.objectweb.asm.Type superElement = superDims > 0 ? superType.getElementType() : superType;
+        org.objectweb.asm.Type element = dims > 0 ? type.getElementType() : type;
+        if (superDims > dims || superElement.getSort() != org.objectweb.asm.Type.OBJECT) {
+            return false;
+        }
+
+        String superName = superElement.getInternalName();
+        if (dims > superDims) {
+            // Beyond the shared dimensions, type is still an array but superType is not
+            return ClassInfo.JAVA_LANG_OBJECT.equals(superName) || "java/lang/Cloneable".equals(superName)
+                    || "java/io/Serializable".equals(superName);
+        }
+        if (element.getSort() != org.objectweb.asm.Type.OBJECT) {
+            return false;
+        }
+        if (ClassInfo.JAVA_LANG_OBJECT.equals(superName)) {
+            return true;
+        }
+        ClassInfo info = ClassInfo.forType(element, TypeLookup.DECLARED_TYPE);
+        return info != null && info.findSuperClass(superName, Traversal.ALL, true) != null;
+    }
+
+    /**
      * ASM logic applied via ClassInfo, returns first common superclass of
      * classes specified by <tt>type1</tt> and <tt>type2</tt>.
      * 

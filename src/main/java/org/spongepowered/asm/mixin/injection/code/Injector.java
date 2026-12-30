@@ -53,8 +53,6 @@ import org.spongepowered.asm.mixin.injection.throwables.InjectionError;
 import org.spongepowered.asm.mixin.injection.throwables.InvalidInjectionException;
 import org.spongepowered.asm.mixin.refmap.IMixinContext;
 import org.spongepowered.asm.mixin.transformer.ClassInfo;
-import org.spongepowered.asm.mixin.transformer.ClassInfo.Traversal;
-import org.spongepowered.asm.mixin.transformer.ClassInfo.TypeLookup;
 import org.spongepowered.asm.service.MixinService;
 import org.spongepowered.asm.util.Annotations;
 import org.spongepowered.asm.util.Bytecode;
@@ -707,13 +705,8 @@ public abstract class Injector {
      * @return true if <tt>from</tt> can be coerced to <tt>to</tt>
      */
     public static boolean canCoerce(Type from, Type to) {
-        int fromSort = from.getSort();
-        int toSort = to.getSort();
-        if (fromSort >= Type.ARRAY && toSort >= Type.ARRAY && fromSort == toSort) {
-            if (fromSort == Type.ARRAY && from.getDimensions() != to.getDimensions()) {
-                return false;
-            }
-            return Injector.canCoerce(ClassInfo.forType(from, TypeLookup.ELEMENT_TYPE), ClassInfo.forType(to, TypeLookup.ELEMENT_TYPE));
+        if (from.getSort() >= Type.ARRAY && to.getSort() >= Type.ARRAY) {
+            return ClassInfo.isSupertype(from, to);
         }
         
         return Injector.canCoerce(from.getDescriptor(), to.getDescriptor());
@@ -745,19 +738,6 @@ public abstract class Injector {
      */
     public static boolean canCoerce(char from, char to) {
         return to == 'I' && "IBSCZ".indexOf(from) > -1;
-    }
-    
-    /**
-     * Returns whether the <tt>from</tt> type can be coerced to the <tt>to</tt>
-     * type. This is effectively a superclass check: the check suceeds if <tt>
-     * to</tt> is a subclass of <tt>from</tt>.
-     * 
-     * @param from type to coerce from
-     * @param to type to coerce to
-     * @return true if <tt>from</tt> can be coerced to <tt>to</tt>
-     */
-    private static boolean canCoerce(ClassInfo from, ClassInfo to) {
-        return from != null && to != null && (to == from || to.hasSuperClass(from, Traversal.ALL, true));
     }
 
 }
