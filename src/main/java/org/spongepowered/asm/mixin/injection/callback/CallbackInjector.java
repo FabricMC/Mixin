@@ -332,10 +332,6 @@ public class CallbackInjector extends Injector {
                     continue; // Type matches
                 }
                 
-                if (type.getSort() == Type.ARRAY) {
-                    return false; // Array types must match exactly
-                }
-
                 if (Annotations.getInvisibleParameter(this.handler, Coerce.class, arg) == null) {
                     return false; // No @Coerce specified, types must match
                 }
