@@ -50,6 +50,11 @@ class InvokerInfo extends AccessorInfo {
 
     @Override
     protected AccessorType initType() {
+        if (this.shouldUseExplicitDesc() && Constants.CTOR.equals(this.getTargetName(this.specifiedName))) {
+            // The check below compares the whole reference, so wouldn't match if there's a descriptor
+            return this.initType(Constants.CTOR, this.mixin.getTargetClassRef());
+        }
+
         if (this.specifiedName != null) {
             String mappedReference = this.mixin.getReferenceMapper().remap(this.mixin.getClassRef(), this.specifiedName);
             return this.initType(mappedReference.replace('.',  '/'), this.mixin.getTargetClassRef());
@@ -69,11 +74,6 @@ class InvokerInfo extends AccessorInfo {
     
     private AccessorType initType(String targetName, String targetClassName) {
         if (Constants.CTOR.equals(targetName) || targetClassName.equals(targetName)) {
-            if (!this.returnType.equals(this.mixin.getTargetClassInfo().getType())) {
-                throw new InvalidAccessorException(this.mixin,
-                        String.format("%s appears to have an invalid return type. %s requires matching return type. Found %s expected %s",
-                        this, AccessorType.OBJECT_FACTORY, Bytecode.getSimpleName(this.returnType), this.mixin.getTargetClassInfo().getSimpleName()));
-            }
             if (!this.isStatic) {
                 throw new InvalidAccessorException(this.mixin, String.format("%s for %s must be static", this, AccessorType.OBJECT_FACTORY,
                         Bytecode.getSimpleName(this.returnType)));
@@ -92,16 +92,30 @@ class InvokerInfo extends AccessorInfo {
     @Override
     protected ITargetSelector initTarget() {
         if (this.type == AccessorType.OBJECT_FACTORY) {
-            return new MemberInfo(Constants.CTOR, null, Bytecode.changeDescriptorReturnType(this.method.desc, "V"));
+            return new MemberInfo(Constants.CTOR, null, this.getTargetDesc(Bytecode.changeDescriptorReturnType(this.method.desc, "V")));
         }
         
-        return new MemberInfo(this.getTargetName(this.specifiedName), null, this.method.desc);
+        return new MemberInfo(this.getTargetName(this.specifiedName), null, this.getTargetDesc(this.method.desc));
     }
 
     @Override
     public void locate() {
         this.targetMethod = this.findTargetMethod();
+        this.checkSignature();
         this.annotation.visit("target", this.targetMethod.name + this.targetMethod.desc);
+    }
+
+    private void checkSignature() {
+        Type[] targetArgs = Type.getArgumentTypes(this.targetMethod.desc);
+        if (this.argTypes.length != targetArgs.length) {
+            throw new InvalidAccessorException(this, String.format("%s has an incompatible signature for target %s. Expected %d arguments but found %d",
+                    this, this.target, targetArgs.length, this.argTypes.length));
+        }
+        for (int i = 0; i < targetArgs.length; i++) {
+            this.checkType("type of argument " + (i + 1), this.argTypes[i], targetArgs[i]);
+        }
+        this.checkType("return type", this.returnType, this.type == AccessorType.OBJECT_FACTORY
+                ? this.mixin.getTargetClassInfo().getType() : Type.getReturnType(this.targetMethod.desc));
     }
 
     private MethodNode findTargetMethod() {

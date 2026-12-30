@@ -39,7 +39,8 @@ public abstract class AccessorGeneratorField extends AccessorGenerator {
     protected final FieldNode targetField;
     
     /**
-     * The type of the target member
+     * The type of the target member as exposed by the accessor, can be a
+     * supertype of the actual type
      */
     protected final Type targetType;
 

@@ -72,7 +72,12 @@ public @interface Accessor {
      * differently to the target field name. In this case you may specify the
      * field using its name.</p>
      *
-     * @return name for the target field, or empty string to inflect using the
+     * <p>The type of the target field is assumed to be the type used by the
+     * annotated method, unless a descriptor is appended to the name, eg.
+     * <tt>foo:Lcom/example/Bar;</tt>. In that case the annotated method can use
+     * any supertype of the specified type.</p>
+     *
+     * @return name (and optionally descriptor) for the target field, or empty string to inflect using the
      *      annotated method name
      */
     public String value() default "";

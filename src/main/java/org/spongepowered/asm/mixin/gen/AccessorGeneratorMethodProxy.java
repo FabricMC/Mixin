@@ -73,10 +73,27 @@ public class AccessorGeneratorMethodProxy extends AccessorGenerator {
         if (!this.targetIsStatic) {
             method.instructions.add(new VarInsnNode(Opcodes.ALOAD, 0));
         }
-        Bytecode.loadArgs(this.argTypes, method.instructions, this.info.isStatic ? 0 : 1);
+        this.loadArgs(method, this.info.isStatic ? 0 : 1);
         method.instructions.add(Bytecode.invokeMethod(this.info.getTargetClassNode(), this.targetMethod, this.info.getMixin()));
         method.instructions.add(new InsnNode(this.returnType.getOpcode(Opcodes.IRETURN)));
         return method;
+    }
+
+    /**
+     * Load the invoker method arguments, casting any which are declared as
+     * supertypes of the corresponding target method arguments
+     *
+     * @param method method to append to
+     * @param pos local variable index of the first argument
+     */
+    protected final void loadArgs(MethodNode method, int pos) {
+        Type[] casts = Type.getArgumentTypes(this.targetMethod.desc);
+        for (int i = 0; i < casts.length; i++) {
+            if (casts[i].equals(this.argTypes[i])) {
+                casts[i] = null;
+            }
+        }
+        Bytecode.loadArgs(this.argTypes, method.instructions, pos, -1, casts);
     }
 
 }
