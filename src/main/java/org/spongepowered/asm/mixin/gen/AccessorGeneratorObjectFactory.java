@@ -55,7 +55,7 @@ public class AccessorGeneratorObjectFactory extends AccessorGeneratorMethodProxy
         String className = this.info.getTargetClassNode().name;
         method.instructions.add(new TypeInsnNode(Opcodes.NEW, className));
         method.instructions.add(new InsnNode(returnSize == 1 ? Opcodes.DUP : Opcodes.DUP2));
-        Bytecode.loadArgs(this.argTypes, method.instructions, 0);
+        this.loadArgs(method, 0);
         method.instructions.add(new MethodInsnNode(Opcodes.INVOKESPECIAL, className, Constants.CTOR, this.targetMethod.desc, false));
         method.instructions.add(new InsnNode(Opcodes.ARETURN));
 

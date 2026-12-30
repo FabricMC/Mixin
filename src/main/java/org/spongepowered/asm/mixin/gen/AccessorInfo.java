@@ -36,6 +36,7 @@ import java.util.regex.Pattern;
 import org.objectweb.asm.Type;
 import org.objectweb.asm.tree.FieldNode;
 import org.objectweb.asm.tree.MethodNode;
+import org.spongepowered.asm.mixin.FabricUtil;
 import org.spongepowered.asm.mixin.MixinEnvironment.Option;
 import org.spongepowered.asm.mixin.gen.throwables.InvalidAccessorException;
 import org.spongepowered.asm.mixin.injection.selectors.ElementNode;
@@ -46,10 +47,12 @@ import org.spongepowered.asm.mixin.injection.selectors.ITargetSelector.Configure
 import org.spongepowered.asm.mixin.injection.selectors.TargetSelector.Result;
 import org.spongepowered.asm.mixin.injection.struct.MemberInfo;
 import org.spongepowered.asm.mixin.struct.SpecialMethodInfo;
+import org.spongepowered.asm.mixin.transformer.ClassInfo;
 import org.spongepowered.asm.mixin.transformer.MixinTargetContext;
 import org.spongepowered.asm.service.MixinService;
 import org.spongepowered.asm.util.Annotations;
 import org.spongepowered.asm.util.Bytecode;
+import org.spongepowered.asm.util.SignaturePrinter;
 import org.spongepowered.asm.util.asm.MethodNodeEx;
 
 import com.google.common.base.Joiner;
@@ -258,13 +261,20 @@ public class AccessorInfo extends SpecialMethodInfo {
     protected final String specifiedName;
     
     /**
+     * Descriptor specified in the attached annotation, can be null
+     */
+    private final String specifiedDesc;
+    
+    /**
      * Type of accessor to generate, computed based on the signature of the
      * target method.
      */
     protected final AccessorType type;
 
     /**
-     * For field accessors, the expected type of the target field
+     * For field accessors, the type which the accessor exposes the target field
+     * as. This is the type of the target field itself unless the accessor
+     * specifies an explicit descriptor, in which case it can be a supertype.
      */
     private final Type targetFieldType;
 
@@ -301,6 +311,7 @@ public class AccessorInfo extends SpecialMethodInfo {
         this.returnType = Type.getReturnType(method.desc);
         this.isStatic = Bytecode.isStatic(method);
         this.specifiedName = Annotations.<String>getValue(this.annotation);
+        this.specifiedDesc = this.parseSpecifiedDesc();
         this.type = this.initType();
         this.targetFieldType = this.initTargetFieldType();
         this.target = this.initTarget();
@@ -333,7 +344,31 @@ public class AccessorInfo extends SpecialMethodInfo {
     }
 
     protected ITargetSelector initTarget() {
-        return new MemberInfo(this.getTargetName(this.specifiedName), null, this.targetFieldType.getDescriptor());
+        return new MemberInfo(this.getTargetName(this.specifiedName), null, this.getTargetDesc(this.targetFieldType.getDescriptor()));
+    }
+
+    private String parseSpecifiedDesc() {
+        if (Strings.isNullOrEmpty(this.specifiedName)) {
+            return null;
+        }
+        ITargetSelector selector = TargetSelector.parse(this.specifiedName, this);
+        return selector instanceof MemberInfo ? ((MemberInfo)selector).getDesc() : null;
+    }
+
+    protected final boolean shouldUseExplicitDesc() {
+        return this.specifiedDesc != null && FabricUtil.getCompatibility(this.mixin) >= FabricUtil.COMPATIBILITY_0_17_6;
+    }
+
+    protected final String getTargetDesc(String defaultDesc) {
+        if (this.shouldUseExplicitDesc()) {
+            return this.specifiedDesc;
+        }
+        if (this.specifiedDesc != null && !this.specifiedDesc.equals(defaultDesc)) {
+            String advice = MixinService.getService().getAdviceProvider().higherCompatibilityNeeded(FabricUtil.COMPATIBILITY_0_17_6, "0.17.6");
+            MixinService.getService().getLogger("mixin").warn("{} specifies a target descriptor {} which is being ignored at the current "
+                    + "compatibility version. Advice for the author: {}", this, this.specifiedDesc, advice);
+        }
+        return defaultDesc;
     }
 
     protected String getTargetName(String name) {
@@ -418,7 +453,9 @@ public class AccessorInfo extends SpecialMethodInfo {
     }
     
     /**
-     * For field accessors, returns the field type, returns null for invokers
+     * For field accessors, returns the type which the field is exposed as,
+     * returns null for invokers. This can be a supertype of the actual type of
+     * the target field if the accessor specifies an explicit descriptor.
      */
     public final Type getTargetFieldType() {
         return this.targetFieldType;
@@ -473,6 +510,7 @@ public class AccessorInfo extends SpecialMethodInfo {
      */
     public void locate() {
         this.targetField = this.findTargetField();
+        this.checkType("field type", this.targetFieldType, Type.getType(this.targetField.desc));
         this.annotation.visit("target", this.targetField.name +  ':' + this.targetField.desc);
     }
 
@@ -496,6 +534,21 @@ public class AccessorInfo extends SpecialMethodInfo {
         MethodNode generatedAccessor = this.generator.generate();
         Annotations.merge(this.method, generatedAccessor);
         return generatedAccessor;
+    }
+
+    /**
+     * Check that a type in the signature of the accessor is compatible with the
+     * corresponding type in the signature of the target.
+     * 
+     * @param description description of the type for error messages
+     * @param accessorType type declared by the accessor
+     * @param targetType type declared by the target
+     */
+    protected final void checkType(String description, Type accessorType, Type targetType) {
+        if (!ClassInfo.isSupertype(accessorType, targetType)) {
+            throw new InvalidAccessorException(this, String.format("%s has an incompatible signature for target %s. Accessor %s %s is not a supertype of target type %s",
+                    this, this.target, description, SignaturePrinter.getTypeName(accessorType), SignaturePrinter.getTypeName(targetType)));
+        }
     }
 
     private FieldNode findTargetField() {

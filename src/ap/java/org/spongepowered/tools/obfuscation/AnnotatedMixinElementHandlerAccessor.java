@@ -32,7 +32,10 @@ import javax.lang.model.type.TypeMirror;
 import org.spongepowered.asm.mixin.gen.AccessorInfo;
 import org.spongepowered.asm.mixin.gen.AccessorInfo.AccessorName;
 import org.spongepowered.asm.mixin.gen.AccessorInfo.AccessorType;
+import org.spongepowered.asm.mixin.injection.selectors.ITargetSelector;
 import org.spongepowered.asm.mixin.injection.selectors.ITargetSelectorRemappable;
+import org.spongepowered.asm.mixin.injection.selectors.InvalidSelectorException;
+import org.spongepowered.asm.mixin.injection.selectors.TargetSelector;
 import org.spongepowered.asm.mixin.injection.struct.MemberInfo;
 import org.spongepowered.asm.mixin.refmap.IMixinContext;
 import org.spongepowered.asm.obfuscation.mapping.common.MappingField;
@@ -63,12 +66,40 @@ class AnnotatedMixinElementHandlerAccessor extends AnnotatedMixinElementHandler 
         
         protected final TypeMirror returnType;
 
+        /**
+         * Parsed annotation value if it specifies both a name and a descriptor,
+         * otherwise null
+         */
+        protected final MemberInfo explicitTarget;
+
         protected String targetName;
 
         public AnnotatedElementAccessor(ExecutableElement element, AnnotationHandle annotation, IMixinContext context, boolean shouldRemap) {
             super(element, annotation, context, "value");
             this.shouldRemap = shouldRemap;
             this.returnType = this.getElement().getReturnType();
+            this.explicitTarget = this.parseExplicitTarget();
+        }
+
+        private MemberInfo parseExplicitTarget() {
+            String value = this.getAnnotation().<String>getValue();
+            if (Strings.isNullOrEmpty(value)) {
+                return null;
+            }
+            ITargetSelector selector = TargetSelector.parse(value, this);
+            if (!(selector instanceof MemberInfo)) {
+                return null;
+            }
+            MemberInfo target = (MemberInfo)selector;
+            return target.getName() != null && target.getDesc() != null ? target : null;
+        }
+
+        public MemberInfo getExplicitTarget() {
+            return this.explicitTarget;
+        }
+
+        public String getReference() {
+            return this.explicitTarget != null ? this.getAnnotation().<String>getValue() : this.getTargetName();
         }
 
         public void attach(TypeHandle target) {
@@ -94,10 +125,16 @@ class AnnotatedMixinElementHandlerAccessor extends AnnotatedMixinElementHandler 
         }
 
         public String getTargetTypeName() {
+            if (this.explicitTarget != null) {
+                return TypeUtils.getJavaSignature(this.explicitTarget.getDesc());
+            }
             return TypeUtils.getTypeName(this.getTargetType());
         }
 
         public String getTargetDesc() {
+            if (this.explicitTarget != null) {
+                return this.explicitTarget.getDesc();
+            }
             return TypeUtils.getInternalName(this.getTargetType());
         }
 
@@ -127,7 +164,7 @@ class AnnotatedMixinElementHandlerAccessor extends AnnotatedMixinElementHandler 
 
         @Override
         public String toString() {
-            return this.targetName != null ? this.targetName : "<invalid>";
+            return this.targetName != null ? this.getReference() : "<invalid>";
         }
     
     }
@@ -150,6 +187,13 @@ class AnnotatedMixinElementHandlerAccessor extends AnnotatedMixinElementHandler 
                 return;
             }
             
+            if (this.explicitTarget != null) {
+                if (Constants.CTOR.equals(this.explicitTarget.getName())) {
+                    this.type = AccessorType.OBJECT_FACTORY;
+                }
+                return;
+            }
+
             String specifiedName = this.getAnnotationValue();
             if (specifiedName != null) {
                 if (Constants.CTOR.equals(specifiedName) || target.getName().equals(specifiedName.replace('.',  '/'))) {
@@ -187,6 +231,9 @@ class AnnotatedMixinElementHandlerAccessor extends AnnotatedMixinElementHandler 
 
         @Override
         public String getTargetDesc() {
+            if (this.explicitTarget != null) {
+                return this.explicitTarget.getDesc();
+            }
             return this.getDesc();
         }
 
@@ -197,6 +244,9 @@ class AnnotatedMixinElementHandlerAccessor extends AnnotatedMixinElementHandler 
 
         @Override
         public String getTargetTypeName() {
+            if (this.explicitTarget != null) {
+                return super.getTargetTypeName();
+            }
             return TypeUtils.getJavaSignature(this.getElement());
         }
 
@@ -215,6 +265,15 @@ class AnnotatedMixinElementHandlerAccessor extends AnnotatedMixinElementHandler 
         if (elem.getAccessorType() == null) {
             elem.printMessage(this.ap, MessageType.ACCESSOR_TYPE_UNSUPPORTED, "Unsupported accessor type");
             return;
+        }
+
+        if (elem.getExplicitTarget() != null) {
+            try {
+                elem.getExplicitTarget().validate();
+            } catch (InvalidSelectorException ex) {
+                elem.printMessage(this.ap, MessageType.TARGET_SELECTOR_VALIDATION, ex.getMessage());
+                return;
+            }
         }
 
         String targetName = this.getAccessorTargetName(elem);
@@ -268,7 +327,7 @@ class AnnotatedMixinElementHandlerAccessor extends AnnotatedMixinElementHandler 
         obfData = AnnotatedMixinElementHandler.<MappingField>stripOwnerData(obfData);
 
         try {
-            this.obf.getReferenceManager().addFieldMapping(this.mixin.getClassRef(), elem.getTargetName(), elem.getContext(), obfData);
+            this.obf.getReferenceManager().addFieldMapping(this.mixin.getClassRef(), elem.getReference(), elem.getContext(), obfData);
         } catch (ReferenceConflictException ex) {
             elem.printMessage(this.ap, MessageType.ACCESSOR_MAPPING_CONFLICT, "Mapping conflict for @Accessor target " + elem + ": "
                     + ex.getNew() + " for target " + target + " conflicts with existing mapping " + ex.getOld());
@@ -299,10 +358,14 @@ class AnnotatedMixinElementHandlerAccessor extends AnnotatedMixinElementHandler 
             return;
         }
 
+        this.registerInvokerMapping(elem, target, obfData);
+    }
+
+    private void registerInvokerMapping(AnnotatedElementInvoker elem, TypeHandle target, ObfuscationData<MappingMethod> obfData) {
         obfData = AnnotatedMixinElementHandler.<MappingMethod>stripOwnerData(obfData);
 
         try {
-            this.obf.getReferenceManager().addMethodMapping(this.mixin.getClassRef(), elem.getTargetName(), elem.getContext(), obfData);
+            this.obf.getReferenceManager().addMethodMapping(this.mixin.getClassRef(), elem.getReference(), elem.getContext(), obfData);
         } catch (ReferenceConflictException ex) {
             elem.printMessage(this.ap, MessageType.ACCESSOR_MAPPING_CONFLICT, "Mapping conflict for @Invoker target " + elem + ": "
                     + ex.getNew() + " for target " + target + " conflicts with existing mapping " + ex.getOld());
@@ -310,12 +373,6 @@ class AnnotatedMixinElementHandlerAccessor extends AnnotatedMixinElementHandler 
     }
 
     private void registerFactoryForTarget(AnnotatedElementInvoker elem, TypeHandle target) {
-        String returnType = TypeUtils.getTypeName(elem.getReturnType());
-        if (!returnType.equals(target.toString())) {
-            elem.printMessage(this.ap, MessageType.FACTORY_INVOKER_RETURN_TYPE, "Invalid Factory @Invoker return type, expected "
-                    + target + " but found " + returnType);
-            return;
-        }
         if (!elem.isStatic()) {
             elem.printMessage(this.ap, MessageType.FACTORY_INVOKER_NONSTATIC, "Factory @Invoker must be static");
             return;
@@ -325,11 +382,20 @@ class AnnotatedMixinElementHandlerAccessor extends AnnotatedMixinElementHandler 
             return;
         }
 
+        if (elem.getExplicitTarget() != null) {
+            MappingMethod ctor = new MappingMethod(target.getName(), Constants.CTOR, elem.getTargetDesc());
+            this.registerInvokerMapping(elem, target, this.obf.getDataProvider().getObfMethod(ctor));
+            return;
+        }
+
         ObfuscationData<String> obfData = this.obf.getDataProvider().getObfClass(elem.getAnnotationValue().replace('.', '/'));
         this.obf.getReferenceManager().addMapping(this.mixin.getClassRef(), elem.getAnnotationValue(), obfData);
     }
 
     private String getAccessorTargetName(AnnotatedElementAccessor elem) {
+        if (elem.getExplicitTarget() != null) {
+            return elem.getExplicitTarget().getName();
+        }
         String value = elem.getAnnotationValue();
         if (Strings.isNullOrEmpty(value)) {
             return this.inflectAccessorTarget(elem);

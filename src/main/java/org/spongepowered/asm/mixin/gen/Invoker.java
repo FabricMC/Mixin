@@ -34,7 +34,9 @@ import org.spongepowered.asm.mixin.Shadow;
 /**
  * Defines an <em>invoker method</em> (also known as a <em>proxy method</em> in
  * a mixin, the method. The annotated method must be <tt>abstract</tt> and the
- * signature of the method must match the target method precisely.
+ * signature of the method must match the target method precisely, unless an
+ * explicit descriptor is specified in the annotation value. Invokers for
+ * constructors can always return any supertype of the target class.
  *
  * <p>The target method for an accessor can be specified as part of the
  * decorated method name (eg. <tt>callFoo</tt> to invoke a target method named
@@ -75,7 +77,14 @@ public @interface Invoker {
      * using its name. Use <tt>&lt;init&gt;</tt> or the fully qualified name of
      * the target class to invoke a constructor.</p>
      *
-     * @return name for the target method, or empty string to inflect using the
+     * <p>The descriptor of the target method is assumed to be the descriptor of
+     * the annotated method, unless one is appended to the name, eg.
+     * <tt>foo(Lcom/example/Bar;)V</tt> or
+     * <tt>&lt;init&gt;(Lcom/example/Bar;)V</tt>. In that case each type in the
+     * signature of the annotated method can be any supertype of the
+     * corresponding type in the specified descriptor.</p>
+     *
+     * @return name (and optionally descriptor) for the target method, or empty string to inflect using the
      *      annotated method name
      */
     public String value() default "";
